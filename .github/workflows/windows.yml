@@ -9,6 +9,9 @@ jobs:
   desktop:
     runs-on: windows-2022
     timeout-minutes: 35
+    env:
+      PYTHONUTF8: "1"
+      PYTEST_ADDOPTS: "--tb=short"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,8 +19,23 @@ jobs:
           python-version: "3.11"
           architecture: x64
       - run: ./scripts/install.ps1
-      - run: ./scripts/test.ps1
-      - run: ./scripts/build.ps1
+      - name: Test Windows desktop
+        run: ./scripts/test.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/vemo-test.log"
+      - name: Build and verify Windows package
+        run: ./scripts/build.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/vemo-build.log"
+      - name: Report failure in GitHub Checks
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($phase in 'build','test') {
+            $path = Join-Path $env:RUNNER_TEMP "vemo-$phase.log"
+            if (Test-Path $path) {
+              $detail = (Get-Content $path -Tail 70) -join "`n"
+              $detail = $detail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+              Write-Output "::error title=Windows $phase failed::$detail"
+              break
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: VemoPreset-win-x64
