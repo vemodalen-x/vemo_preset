@@ -14,6 +14,7 @@ from PIL import Image, ImageCms, ImageOps
 
 RAW = {".cr2", ".cr3", ".nef", ".arw", ".dng", ".raf", ".orf", ".rw2", ".pef"}
 SUPPORTED = RAW | {".jpg", ".jpeg", ".tif", ".tiff", ".png"}
+RAW_PREVIEW_VERSION = 2
 
 
 def stable_icc(profile):
@@ -66,15 +67,20 @@ def read(path, side=None):
             if side:
                 try:
                     thumb = raw.extract_thumb()
+                    flip = raw.sizes.flip
                     if thumb.format == rawpy.ThumbFormat.JPEG:
                         with Image.open(BytesIO(thumb.data)) as src:
+                            # convert() applies the embedded orientation, including
+                            # mirrored EXIF values. LibRaw's flip is a fallback.
+                            if src.getexif().get(274) in range(2, 9):
+                                flip = 0
                             im = convert(src)
                     else:
                         im = Image.fromarray(thumb.data)
                     if max(im.size) < min(540, side):
                         im = None
-                    elif raw.sizes.flip in (3, 5, 6):
-                        im = im.rotate({3: 180, 5: 90, 6: -90}[raw.sizes.flip], expand=True)
+                    elif flip in (3, 5, 6):
+                        im = im.rotate({3: 180, 5: 90, 6: -90}[flip], expand=True)
                 except (rawpy.LibRawError, OSError, ValueError):
                     im = None
             if im is None:

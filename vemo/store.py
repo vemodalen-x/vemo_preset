@@ -4,12 +4,13 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 from .creator import initial_creator, stash
-from .images import RAW, SUPPORTED, distance, features, metadata, read, similar
+from .images import RAW, RAW_PREVIEW_VERSION, SUPPORTED, distance, features, metadata, read, similar
 from .ranking import WEIGHTS
-from .util import check_cancel, encoded, fingerprint, uid
+from .util import atomic, check_cancel, encoded, fingerprint, uid
 
 
 def initial():
@@ -202,22 +203,33 @@ class Library:
                 continue
             try:
                 k = fingerprint(path)
-                pair = (
-                    matched.get(path.with_suffix("").as_posix().casefold())
-                    if path.suffix.lower() in RAW
-                    else None
-                )
+                is_raw = path.suffix.lower() in RAW
+                pair = matched.get(path.with_suffix("").as_posix().casefold()) if is_raw else None
+                thumb = self.thumbs / (k + ".jpg")
                 with self.connection() as c:
-                    old = c.execute("SELECT path,meta FROM assets WHERE id=?", (k,)).fetchone()
-                if old and (self.thumbs / (k + ".jpg")).exists():
+                    old = c.execute("SELECT path,meta,features FROM assets WHERE id=?", (k,)).fetchone()
+                if old:
                     m = json.loads(old[1])
-                    if pair:
+                    stale = is_raw and json.loads(old[2]).get("raw_preview") != RAW_PREVIEW_VERSION
+                    # Keep IDs, project decisions and burst links when upgrading old previews.
+                    refreshed = self._preview(path, thumb) if stale or not thumb.is_file() else None
+                    source = old[0] if Path(old[0]).exists() else str(path)
+                    new_pair = pair and m.get("配对") != str(pair)
+                    if new_pair:
                         m["配对"] = str(pair)
-                    with self.connection() as c:
-                        c.execute(
-                            "UPDATE assets SET path=?,meta=? WHERE id=?",
-                            (old[0] if Path(old[0]).exists() else str(path), json.dumps(m), k),
-                        )
+                    if refreshed or source != old[0] or new_pair:
+                        with self.connection() as c:
+                            c.execute(
+                                "UPDATE assets SET path=?,meta=?,features=COALESCE(?,features) WHERE id=?",
+                                (
+                                    source,
+                                    json.dumps(m),
+                                    json.dumps(refreshed) if refreshed else None,
+                                    k,
+                                ),
+                            )
+                        if refreshed and k in photos:
+                            photos[k]["f"] = refreshed
                     if k in photos:
                         duplicates += 1
                     else:
@@ -226,9 +238,8 @@ class Library:
                     if pair:
                         paired.add(pair)
                     continue
-                im = read(path, 960)
-                f = features(im)
                 m = metadata(path)
+                f = self._preview(path, thumb)
                 if pair:
                     m["配对"] = str(pair)
                 near = ""
@@ -258,7 +269,6 @@ class Library:
                     near = next(
                         (p["near"] or j for j, p in reversed(photos.items()) if similar(p["f"], f)), ""
                     )
-                im.save(self.thumbs / (k + ".jpg"), quality=92)
                 with self.connection() as c:
                     c.execute(
                         "INSERT OR REPLACE INTO assets VALUES(?,?,?,?,?,?)",
@@ -274,6 +284,17 @@ class Library:
                 errors.append(f"{path.name} · {type(e).__name__} {str(e)[:120]}")
         progress(len(paths), len(paths), "导入完成")
         return added, duplicates, len(paired), errors
+
+    @staticmethod
+    def _preview(path, thumb):
+        im = read(path, 960)
+        values = features(im)
+        if path.suffix.lower() in RAW:
+            values["raw_preview"] = RAW_PREVIEW_VERSION
+        buffer = BytesIO()
+        im.save(buffer, "JPEG", quality=92)
+        atomic(thumb, buffer.getvalue())
+        return values
 
     def measure_visuals(self, pid, progress=lambda *a: None, cancel=None):
         # Older libraries can gain the new metrics using only the local preview cache.

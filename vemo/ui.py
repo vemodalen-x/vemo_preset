@@ -317,6 +317,8 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
             super().closeEvent(e)
 
     def load(self):
+        # A scan may have repaired some thumbnails even if the user stopped it.
+        self.wall.itemDelegate().cache.clear()
         self.s = self.db.state(self.pid)
         self.reset_study_view()
         self.photos = self.db.photos(self.pid)

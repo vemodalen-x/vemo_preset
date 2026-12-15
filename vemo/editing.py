@@ -63,9 +63,11 @@ class Editing:
             self.waiting = {}
         e = self.edit(k)
         recipe = recipe_for(self.s, k)
-        file = self.db.thumbs / (
-            digest([k, e.get("return"), e.get("mask"), e.get("strength"), recipe]) + ".jpg"
-        )
+        inputs = [k, e.get("return"), e.get("mask"), e.get("strength"), recipe]
+        # A repaired RAW thumbnail invalidates derived previews, but not external returns.
+        if not e.get("return") and "raw_preview" in self.photos[k]["f"]:
+            inputs.append(self.photos[k]["f"]["raw_preview"])
+        file = self.db.thumbs / (digest(inputs) + ".jpg")
         if file.exists():
             return str(file)
         if str(file) not in self.waiting:
