@@ -200,13 +200,20 @@ class Ledger:
 
     def __init__(self, db):
         self.db = str(db)
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             con.execute(
                 "CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, platform TEXT, account TEXT, status TEXT, result TEXT, stamp INTEGER, draft TEXT)"
             )
         with self._exclusive(optional=True) as acquired:
             if acquired:
                 self._recover()
+
+    @contextmanager
+    def _connection(self):
+        # SQLite's transaction context commits or rolls back but leaves the
+        # file open. Windows needs the handle closed before library cleanup.
+        with closing(sqlite3.connect(self.db)) as con, con:
+            yield con
 
     @contextmanager
     def _exclusive(self, optional=False):
@@ -227,7 +234,7 @@ class Ledger:
     def _recover(self):
         # Instagram.send durably reports 提交中 *before* calling media_publish.
         # No automatic retry, even if a crash happened before the request.
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             con.execute(
                 "UPDATE posts SET status='失败', result='提交前中断，可重新确认发布' "
                 "WHERE platform='Instagram' AND status IN ('发送中','平台处理中')"
@@ -240,7 +247,7 @@ class Ledger:
         # A 2.1 database lacks decoded pixel hashes. Keep its blocking receipts
         # effective after upgrading, including the original / plain-A cover pair.
         layout = legacy_layout(draft)
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             rows = con.execute(
                 "SELECT key,account,draft,status FROM posts WHERE platform=? AND "
                 "(status IN ('结果待核实','提交中') OR (key NOT LIKE 'render:%' "
@@ -266,18 +273,18 @@ class Ledger:
                     raise ValueError("重复请求已拦截，请先查询旧版发布记录")
 
     def records(self):
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             return con.execute("SELECT * FROM posts ORDER BY stamp DESC,rowid DESC").fetchall()
 
     def update(self, key, status, result):
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             con.execute(
                 "UPDATE posts SET status=?,result=?,stamp=? WHERE key=?",
                 (status, str(result), int(time.time()), key),
             )
 
     def log(self, key, draft, status, result=""):
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             con.execute(
                 "INSERT INTO posts VALUES(?,?,?,?,?,?,?)",
                 (
@@ -306,7 +313,7 @@ class Ledger:
             return self._submit(key, draft, images, connector, cancel)
 
     def _submit(self, key, draft, images, connector, cancel):
-        with sqlite3.connect(self.db) as con:
+        with self._connection() as con:
             if not con.execute(
                 "INSERT INTO posts VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET "
                 "status=excluded.status,account=excluded.account,result='',stamp=excluded.stamp,"

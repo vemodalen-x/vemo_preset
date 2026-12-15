@@ -372,3 +372,30 @@ Ledger(sys.argv[1]).send(draft,files,proof(draft,files),Crash())
 
     assert restarted.reconcile(row[0], Pending()) == "FINISHED"
     assert restarted.records()[0][3] == "结果待核实"
+
+
+def test_ledger_releases_database_before_windows_cleanup(tmp_path, monkeypatch):
+    import sqlite3
+
+    handles = []
+    connect = sqlite3.connect
+
+    def track(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        handles.append(db)  # Keep references alive so GC cannot hide leaked handles.
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", track)
+    path = tmp_path / "studio.sqlite"
+    ledger = Ledger(path)
+    draft = instagram_draft()
+    ledger.log("id", draft, "发送中")
+    ledger.update("id", "失败", "中断")
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.log("id", draft, "发送中")
+    assert ledger.records()[0][3] == "失败"
+    assert handles
+    for db in handles:
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")
+    path.rename(tmp_path / "renamed.sqlite")
