@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==8.4.2
+pyinstaller==6.19.0
+ruff==0.14.10
+lupa==2.6
+-r requirements-broker.txt

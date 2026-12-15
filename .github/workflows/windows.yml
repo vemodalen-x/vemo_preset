@@ -1,0 +1,25 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - run: ./scripts/install.ps1
+      - run: ./scripts/test.ps1
+      - run: ./scripts/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VemoPreset-win-x64
+          path: dist/VemoPreset-win-x64.zip
+          if-no-files-found: error
