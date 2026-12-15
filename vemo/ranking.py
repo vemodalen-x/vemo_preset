@@ -138,6 +138,14 @@ def eligible(s, k):
     return s["edits"].get(k, {}).get("flag") not in ("排除", "暂缓")
 
 
+def preferred_opener(s, candidates, purpose):
+    """A preference is scoped to one use. It never overrides exclusions or locks."""
+    key = s.get("openers", {}).get(purpose)
+    if key in candidates and eligible(s, key):
+        return key
+    return None
+
+
 def validate_locks(photos, s):
     for k in s["locks"]:
         if k not in photos or k not in s["order"]:
@@ -149,7 +157,6 @@ def validate_locks(photos, s):
 def choose(photos, s, count=9):
     validate_locks(photos, s)
     rank = ranked(photos, s)
-    covers = ranked(photos, s, "小红书封面")
     locked = {i: k for i, k in enumerate(s["order"]) if k in photos and k in s["locks"]}
     if locked and max(locked) >= count:
         raise ValueError("数量太少，请先解锁末尾照片")
@@ -159,6 +166,14 @@ def choose(photos, s, count=9):
 
     lesson = active(s)
     size = min(count, len(pool) + len(locked))
+    # The workshop has its own shot sequence. Regular portfolios use the
+    # active purpose, including the opener, not a second platform's scores.
+    if size and not order[0] and not lesson:
+        opener = preferred_opener(s, pool, s["purpose"])
+        if opener:
+            order[0] = opener
+            pool.remove(opener)
+            reasons[opener] = f"手选首图 · {s['purpose']}"
 
     def scene(k):
         return s["edits"].get(k, {}).get("group") or photos[k]["scene"]
@@ -169,9 +184,7 @@ def choose(photos, s, count=9):
         used = [k for k in order if k]
         seen = {scene(k) for k in used}
         prev = photos[order[i - 1]]["f"] if i and order[i - 1] else None
-        role = ("封面", "环境", "主体", "细节", "过渡", "收尾")[
-            min(5, round(i * 5 / max(count - 1, 1)))
-        ]
+        role = ("封面", "环境", "主体", "细节", "过渡", "收尾")[min(5, round(i * 5 / max(size - 1, 1)))]
 
         if lesson:
             role, desired = study_role(lesson, i, size)
@@ -187,8 +200,6 @@ def choose(photos, s, count=9):
                 # Prefer a complement to the previous shot in this exercise.
                 if prev:
                     val += min(8, 32 * abs(prev["empty"] - f["empty"]))
-            elif not i:
-                val = 0.6 * val + 0.4 * covers[k]["total"]
             # Rotate scenes before returning to the same setup. For bursts, prefer a representative.
             if scene(k) not in seen:
                 val += 24

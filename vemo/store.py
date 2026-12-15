@@ -28,6 +28,8 @@ def initial():
         personal=0,
         weights={k: w[:] for k, w in WEIGHTS.items()},
         edits={},
+        openers={},
+        critique={},
         order=[],
         locks=[],
         why={},

@@ -1,6 +1,7 @@
 from collections import defaultdict
 from copy import deepcopy
 from datetime import date
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,7 +28,7 @@ from .images import read, similar
 from .output import IG, RED, captions, compose, copy_text, export
 from .publish import proof
 from .ranking import eligible
-from .studies import shot
+from .studies import SHOTS, shot
 from .study_tools import is_lesson_draft, validate_lesson_photos
 from .util import uid
 from .widgets import Form, ask, btn, combo, compare, label, num, openfile, panel, row, show_image
@@ -41,6 +42,25 @@ def metrics(leads):
     valid = [lead for lead in leads if lead["阶段"] != "无效"]
     booked = sum(lead["阶段"] in ("已预约", "已完成") for lead in valid)
     return len(valid), booked, f"{booked / len(valid):.0%}" if valid else "暂无数据"
+
+
+def sequence_notes(shots):
+    """Flag repetitive runs without treating an unlabelled frame as evidence."""
+    notes = []
+    start = 1
+    for size, group in groupby(shots):
+        count = sum(1 for _ in group)
+        if size in SHOTS and count >= 3:
+            tip = "可穿插环境或动作" if size == "近景" else "可穿插表情或细节"
+            notes.append(f"第 {start}–{start + count - 1} 张连续{size}，{tip}")
+        start += count
+    if "待核对" in shots:
+        notes.append("景别未完整评估，可手工标注，或在智能选片中运行 AI 复核。")
+    else:
+        for size in ["远景", "近景"]:
+            if size not in shots:
+                notes.append("可加入一张" + size)
+    return notes
 
 
 def revenue_by_source(leads):
@@ -154,15 +174,10 @@ class Studio:
         for i, k in enumerate(order):
             if any(similar(self.photos[j]["f"], self.photos[k]["f"]) for j in order[:i]):
                 problems.append(f"第 {i + 1} 张与前面画面相似")
-            if (self.scores[k]["parts"][3] or 99) < 50:
-                problems.append(f"第 {i + 1} 张与参考颜色差异较大")
-        shots = [shot(self.s, k)[0] for k in order]
-        if "待核对" not in shots:
-            for size in ["远景", "近景"]:
-                if size not in shots:
-                    problems.append("可加入一张" + size)
-        else:
-            problems.append("景别未完整评估，可手工标注，或在智能选片中运行 AI 复核。")
+            style = self.scores[k]["parts"][3]
+            if style is not None and style < 50:
+                problems.append(f"第 {i + 1} 张与参考风格差异较大，检查色调和构图")
+        problems.extend(sequence_notes([shot(self.s, k)[0] for k in order]))
         pool = [
             k
             for k in self.scores

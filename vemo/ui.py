@@ -27,11 +27,12 @@ from .editing import Editing
 from .example import sample
 from .images import read
 from .publish import Ledger
-from .ranking import DIMS, WEIGHTS, choose, ranked
+from .ranking import DIMS, WEIGHTS, choose, eligible, preferred_opener, ranked
+from .review import OpenerReview
 from .store import Library
 from .studies import active
 from .studio import Studio
-from .util import uid
+from .util import check_cancel, uid
 from .widgets import (
     STYLE,
     Form,
@@ -331,7 +332,11 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
 
     def refresh(self):
         self.scores = ranked(self.photos, self.s)
-        self.covers = ranked(self.photos, self.s, "小红书封面")
+        self.covers = (
+            self.scores
+            if self.s["purpose"] == "小红书封面"
+            else ranked(self.photos, self.s, "小红书封面")
+        )
         group = self.groups.currentText()
         self.groups.blockSignals(True)
         self.groups.clear()
@@ -526,6 +531,7 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
         self.wall.setDragEnabled(self.page == 3)
         ids = self.s["order"] if self.page == 3 else (self.photos if self.page == 0 else self.scores)
         near = {p["near"] for p in self.photos.values()}
+        opener = preferred_opener(self.s, self.photos, self.s["purpose"]) if self.page == 1 else None
         for i, k in enumerate(ids):
             if k not in self.photos:
                 continue
@@ -560,6 +566,7 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
                 x
                 for x in [
                     flag,
+                    "首图偏好" if k == opener else "",
                     "锁定" if locked else "已选" if picked else "",
                     "相似" if dup else "",
                     "★" * e.get("stars", 0),
@@ -703,6 +710,34 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
             lambda pairs: compare(self, pairs, "原片对比" if len(ids) == 2 else "原片与当前成片"),
         )
 
+    def review_openers(self):
+        ids = self.selected()
+        if len(ids) != 2:
+            return self.inform("请按住 Ctrl 选中两张候选，再打开首图对照。")
+
+        def work(progress, cancel):
+            pairs = []
+            for i, key in enumerate(ids):
+                check_cancel(cancel)
+                photo = self.photos[key]
+                name = Path(photo["path"]).name
+                progress(i, len(ids), name)
+                image = develop(photo, key, self.s, side=1200, cancel=cancel)
+                pairs.append((key, name, image))
+            check_cancel(cancel)
+            return pairs
+
+        def done(pairs):
+            dialog = OpenerReview(self, pairs, self.s)
+            try:
+                if dialog.finish("保存对照"):
+                    self.s["openers"], self.s["critique"] = dialog.values()
+                    self.save("首图偏好与评语")
+            finally:
+                dialog.deleteLater()
+
+        self.run("载入候选成片", work, done)
+
     def clear_layout(self, layout_box):
         while layout_box.count():
             w = layout_box.takeAt(0).widget()
@@ -740,6 +775,8 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
                     row(self.amount, btn("帮我选片", lambda: self.pick(self.amount.value()), "primary"))
                 )
                 add(row(btn("评分设置", self.weights), btn("AI 复核", self.analyze)))
+                if self.page == 1:
+                    add(btn("首图对照 · 选两张", self.review_openers))
             elif self.page == 2:
                 self.develop_controls(add)
             else:
@@ -774,22 +811,25 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
             add(label("\n".join(sc["reasons"])))
             add(label(sc["risk"] + "，" + sc["tip"] + "。", "muted"))
             if self.page == 1:
-
-                def eligible(key):
-                    return self.edit(key).get("flag") not in ("暂缓", "排除")
-
-                best = next(filter(eligible, self.scores), None)
-                cover = next(filter(eligible, self.covers), None)
-                if best and cover:
-                    add(
-                        label(
-                            "最佳单张  "
-                            + Path(self.photos[best]["path"]).name
-                            + "\n推荐封面  "
-                            + Path(self.photos[cover]["path"]).name,
-                            "chip",
+                best = next((key for key in self.scores if eligible(self.s, key)), None)
+                if best:
+                    lines = ["单张最高分  " + Path(self.photos[best]["path"]).name]
+                    purpose = self.s["purpose"]
+                    manual = preferred_opener(self.s, self.photos, purpose)
+                    if manual:
+                        lines.append("首图偏好  " + Path(self.photos[manual]["path"]).name)
+                    if purpose != "小红书封面":
+                        red = preferred_opener(self.s, self.photos, "小红书封面")
+                        cover = red or next(key for key in self.covers if eligible(self.s, key))
+                        lines.append(
+                            ("小红书手选  " if red else "小红书推荐  ")
+                            + Path(self.photos[cover]["path"]).name
                         )
-                    )
+                    add(label("\n".join(lines), "chip"))
+            notes = self.s.get("critique", {}).get(k, {})
+            for field, caption in [("keep", "保留"), ("watch", "复查")]:
+                if notes.get(field):
+                    add(label(f"{caption} · {notes[field]}"))
             if self.page in (0, 1, 3):
                 add(self.shot_control(k))
             add(label(self.group(k), "accent"))
@@ -830,12 +870,12 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
             if not ask(
                 d,
                 "清除本项目偏好？",
-                "清除星级、偏好权重和已发布样片偏好。发布回执不变，当前编辑仍可从历史恢复。",
+                "清除星级、手选首图、偏好权重和已发布样片偏好。保留评语和发布回执，可从历史恢复。",
             ):
                 return
             for edit in self.s["edits"].values():
                 edit.pop("stars", None)
-            self.s.update(personal=0, published=[])
+            self.s.update(personal=0, published=[], openers={})
             self.save("清除偏好")
             d.reject()
 

@@ -2,12 +2,15 @@ import os
 import time
 
 import pytest
+from PIL import Image
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from vemo.output import IG, RED
+from vemo.review import OpenerReview
+from vemo.store import initial
 from vemo.studio import merge_fields, metrics
 from vemo.ui import STYLE, Main
 from vemo.widgets import Form
@@ -28,6 +31,85 @@ def wait(w, app):
         time.sleep(0.02)
     assert not w.worker
     app.processEvents()
+
+
+def test_opener_dialog_scopes_and_crops_without_mutation(app):
+    state = initial()
+    state.update(
+        openers={"个人作品集": "other", "Instagram 轮播": "a"},
+        critique={"a": {"watch": "边缘"}, "other": {"keep": "背光"}},
+        edits={"b": {"flag": "暂缓"}},
+    )
+    pairs = [(k, k, Image.new("RGB", (600, 300))) for k in "ab"]
+    dialog = OpenerReview(None, pairs, state)
+    assert dialog.preference.currentData() == "other"
+    assert not dialog.preference.model().item(2).isEnabled()
+    label = dialog.previews[0][0]
+    assert label.pixmap().width() == 2 * label.pixmap().height()
+    for frame, size in [("手机 3:4", (156, 208)), ("手机 4:5", (160, 200))]:
+        dialog.frame.setCurrentText(frame)
+        assert label.pixmap().size().toTuple() == size
+    dialog.purpose.setCurrentText("小红书封面")
+    dialog.preference.setCurrentIndex(1)
+    dialog.purpose.setCurrentText("Instagram 轮播")
+    assert dialog.preference.currentData() == "a"
+    dialog.preference.setCurrentIndex(0)
+    dialog.purpose.setCurrentText("个人作品集")
+    assert dialog.preference.currentData() == "other"
+    dialog.notes["a"]["watch"].clear()
+    dialog.notes["b"]["keep"].setText("  光线  ")
+    assert dialog.values() == (
+        {"个人作品集": "other", "小红书封面": "a"},
+        {"other": {"keep": "背光"}, "b": {"keep": "光线"}},
+    )
+    assert state["openers"] == {"个人作品集": "other", "Instagram 轮播": "a"}
+    assert state["critique"]["a"] == {"watch": "边缘"}
+    dialog.close()
+
+
+def test_review_save_cancel_and_undo(tmp_path, app, monkeypatch):
+    w = Main(tmp_path / "library", QSettings(str(tmp_path / "config.ini"), QSettings.IniFormat))
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    for color in ("red", "blue"):
+        Image.new("RGB", (180, 240), color).save(folder / (color + ".jpg"))
+    w.imported(w.db.scan(w.pid, folder))
+    w.go(1)
+    messages = []
+    w.inform = lambda *args: messages.append(args)
+    w.review_openers()
+    assert "两张" in messages.pop()[0]
+    w.wall.selectAll()
+    first, second = w.selected()
+    w.s["order"] = [first]
+    w.save("旧顺序")
+    before = w.db.state(w.pid)
+    decisions = iter([False, True])
+
+    def review(dialog):
+        dialog.notes[second]["watch"].setText("裙摆边缘")
+        dialog.preference.setCurrentIndex(2)
+        return next(decisions)
+
+    monkeypatch.setattr(OpenerReview, "exec", review)
+    w.review_openers()
+    wait(w, app)
+    assert not messages and w.s == before
+    w.review_openers()
+    wait(w, app)
+    assert not messages and w.s["order"] == [first]
+    assert w.db.state(w.pid)["critique"][second] == {"watch": "裙摆边缘"}
+    w.undo()
+    assert w.s == before
+    w.redo_edit()
+    w.pick(2)
+    assert w.s["order"] == [second, first]
+    w.scores[second]["parts"][3] = 0
+    w.scores[first]["parts"][3] = None
+    w.series_review()
+    result = messages.pop()[0]
+    assert "第 1 张与参考" in result and "第 2 张与参考" not in result
+    w.close()
 
 
 def test_desktop(tmp_path, app, monkeypatch):

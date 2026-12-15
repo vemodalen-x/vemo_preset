@@ -58,6 +58,7 @@ def test_workflow(library, tmp_path):
         export(tmp_path, photos, s, order)
     db.save(pid, s, "选择")
     s["edits"] = {k: dict(rights=True, alt="<测试>") for k in order}
+    s["critique"] = {order[0]: {"watch": "未公开评语"}}
     s["brand"] = {"系列": "<script>", "公开联系": "示例"}
     rev = db.save(pid, s, "授权")
     assert db.restore(pid) and not db.state(pid)["edits"]
@@ -66,6 +67,7 @@ def test_workflow(library, tmp_path):
     folder, files = export(tmp_path, photos, s, order)
     page = (folder / "index.html").read_text(encoding="utf8")
     assert "<script>" not in page and "&lt;测试&gt;" in page and 'src="01.jpg"' in page
+    assert "未公开评语" not in page
     assert (folder / "contact.jpg").exists()
     for f in files:
         im = Image.open(f)
@@ -75,6 +77,7 @@ def test_workflow(library, tmp_path):
         assert ("开头" in cp) == (platform == RED)
         folder, files = export(tmp_path, photos, s, order[:6], platform, cp)
         assert len(files) == 6 and (folder / "文案.txt").exists()
+        assert all("未公开评语" not in p.read_text(encoding="utf8") for p in folder.glob("*.txt"))
     assert all(fingerprint(p) == sha for p, sha in before.items())
     assert Library(db.backup(tmp_path)).state(pid) == s
 
