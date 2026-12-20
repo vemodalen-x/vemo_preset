@@ -13,6 +13,7 @@ from defusedxml.ElementTree import parse
 from PIL import Image, ImageDraw
 
 from .bridge import LIMITS
+from .feedback import shape_light
 from .images import RAW, SRGB, read, stable_icc
 from .util import check_cancel, fingerprint, uid
 
@@ -141,6 +142,13 @@ def portrait_color(pixels, output, base, lum, recipe, y, width, height):
     highlights = np.clip((lum - 0.62) * 3, 0, 1) * neutral
     output += (base - output) * highlights * 0.8
     red, yellow = prefs["skin"]
+    lift = prefs["lift"]
+    if tone := prefs.get("tone"):
+        light_shift, red_shift, yellow_shift = tone["shifts"][3:]
+        scale = tone["depth"] * 0.01
+        lift += light_shift * scale
+        red += red_shift * scale
+        yellow += yellow_shift * scale
     color = np.array([red * 0.6, -red * 0.35, -yellow * 0.65], dtype=np.float32)
     for cx, cy, fw, fh in prefs["regions"]:
         if (cy + fh) * height < y or (cy - fh) * height > y + len(pixels):
@@ -149,7 +157,7 @@ def portrait_color(pixels, output, base, lum, recipe, y, width, height):
         yy = ((np.arange(y, y + len(pixels), dtype=np.float32) / height - cy) / fh) ** 2
         mask = np.clip(1.3 - 3.4 * (xx[None, :] + yy[:, None]), 0, 1)[:, :, None]
         mask *= 4 * lum * (1 - lum)
-        output += mask * ((base - output) * 0.5 + (color + prefs["lift"]) * amount)
+        output += mask * ((base - output) * 0.5 + (color + lift) * amount)
 
 
 def render(im, recipe, f, cancel=None):
@@ -212,6 +220,8 @@ def render(im, recipe, f, cancel=None):
             b[skin] = 0.7 * base[skin] + 0.3 * b[skin]
         yy = (np.arange(y, y + len(a), dtype="float32")[:, None, None] * 2 / h - 1) ** 2
         b *= 1 + (x + yy) ** 2 * p.get("PostCropVignetteAmount", 0) * 0.0025
+        if learned and learned.get("tone"):
+            b = shape_light(a, b, lum, learned["tone"], recipe["amount"] / 100)
         b += rng.standard_normal(lum.shape, dtype="float32") * (p.get("GrainAmount", 0) * 0.18)
         if high:
             out[y : y + len(a)] = np.rint(np.clip(b, 0, 255) * 257).astype("uint16")

@@ -24,7 +24,7 @@ class BlindReview(QDialog):
         super().__init__(parent)
         self.ballot = ballot
         self.on_reveal = on_reveal
-        self.setWindowTitle("Vemo Studio 3.0   /   盲选放映室")
+        self.setWindowTitle("Vemo Studio 3.0.1   /   盲选放映室")
         self.resize(
             min(1470, QApplication.primaryScreen().availableGeometry().width() - 32),
             min(930, QApplication.primaryScreen().availableGeometry().height() - 64),

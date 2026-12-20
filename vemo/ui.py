@@ -83,7 +83,7 @@ def logo():
 class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop, Lab):
     def __init__(self, root=None, config=None):
         super().__init__()
-        self.setWindowTitle("Vemo Studio  3.0   /   摄影创作者工作台")
+        self.setWindowTitle("Vemo Studio  3.0.1   /   摄影创作者工作台")
         self.setWindowIcon(logo())
         self.resize(1440, 900)
         self.setMinimumSize(1050, 660)

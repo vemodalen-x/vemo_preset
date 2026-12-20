@@ -67,6 +67,8 @@ def make_deck(parent, records, cancel=None, *, benchmark=False):
             if item["scene"] not in SCENES or set(item["images"]) != set(order):
                 raise ValueError("每个画面需提供三种不同方向")
             entries.append(dict(series=item["series"], scene=item["scene"], order=order))
+            if not benchmark and "tones" in item:
+                entries[-1]["tones"] = item["tones"]
             for letter, name in zip(LETTERS, order):
                 check_cancel(cancel)
                 obj = item["images"][name]

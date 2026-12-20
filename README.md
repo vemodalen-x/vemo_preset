@@ -1,10 +1,16 @@
-# Vemo Preset · Vemo Studio 3.0
+# Vemo Preset · Vemo Studio 3.0.1
 
 [审美实验室与盲选](docs/taste.md) · [人像审美参考库](docs/references.md)
 
 [摄影研习室](docs/workshop.md) · [创作与获客指南](docs/creator.md) · [Lightroom Classic 安装](docs/lightroom.md) · [AI 和官方平台授权](docs/integrations.md) · [实测结果与限制](docs/validation.md)
 
 面向摄影新手的简体中文桌面工作台，目标平台为 Windows 11 x64。当前提供源码、启动器、Lightroom Classic Lua 插件、可选的 Instagram 授权中转服务和 Windows 构建流程。跨平台核心与 Qt 界面已在 Linux 上测试，Windows、Adobe 和线上平台的验证状态见 [测试报告](docs/validation.md)。
+
+## 3.0.1 影调与偏好
+
+- **我的偏好**　揭晓后可查看每个系列的票数、明暗分布和入选版本相对另外两版的亮度差。没有明确偏好的画面可以选「都不选」。
+- **按系列推荐**　同一系列内再按原片的明暗选方向。新制作的盲选包还记录同一构图下的亮度和颜色统计。程序在多个有效样本上估计小幅修正，保留个人手修学习结果。
+- **影调层次**　调整中间调的明暗分离，在亮部和暗部减弱全局调色对细节的影响。设为 0 可关闭该处理。已有照片不会自动重修。
 
 ## 3.0 个人调色与盲选
 
