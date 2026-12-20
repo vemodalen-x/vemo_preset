@@ -113,15 +113,29 @@ def shape_light(source, developed, lum, tone, amount):
     strength = tone["depth"] * 0.01 * amount
     low, mid, high = tone["shifts"][:3]
     # Preserve the last few levels of a white garment even if the earlier global pass clipped them.
-    edge = np.abs(2 * lum - 1) ** 4
     left = np.clip(1 - lum * 2, 0, 1)
     right = np.clip(lum * 2 - 1, 0, 1)
     delta = low * left + mid * (1 - left - right) + high * right
     bell = 4 * lum * (1 - lum)
-    curve = (28 * (lum - 0.44) + delta) * bell
-    response = (developed - source) * (1 - strength * edge) + curve * strength
+    # Preserve existing recovery of bright fabric and shadow detail. Only attenuate
+    # corrections pushing farther toward the nearest endpoint.
+    change = developed - source
+    edge = np.where(change > 0, right**4, left**4)
+    # A strong lift can already have placed an input midtone near paper white.
+    # Fade the added contrast against both source and developed brightness.
+    output_lum = developed.mean(axis=2, keepdims=True) / 255
+    headroom = np.minimum(1 - np.maximum(output_lum, lum), np.minimum(output_lum, lum))
+    fade = np.clip((headroom - 0.04) / 0.16, 0, 1)
+    curve = (28 * (lum - 0.44) + delta) * bell * fade
+    response = change * (1 - strength * edge) + curve * strength
     # Scale the correction equally in all channels so saturated colors retain hue.
     room = np.where(response >= 0, 255 - source, source) / np.maximum(1e-4, np.abs(response))
     room = np.where(np.abs(response) < 1e-4, 1, room)
     limit = np.minimum(1, room.min(axis=2, keepdims=True))
-    return source + response * (1 + (limit - 1) * strength)
+    # Constrain only the new adjustment. Suppressing an entire pixel's change
+    # because one channel is at the gamut boundary would undo highlight recovery.
+    constrained = source + response * (1 + (limit - 1) * strength)
+    excess = constrained - developed
+    bright = np.clip((lum - 0.80) / 0.16, 0, 1)
+    dark = np.clip((0.20 - lum) / 0.16, 0, 1)
+    return constrained - np.maximum(excess, 0) * bright - np.minimum(excess, 0) * dark

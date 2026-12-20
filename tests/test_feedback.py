@@ -94,7 +94,21 @@ def test_depth_toggle_and_film_curve():
 
 def test_depth_preserves_endpoints_without_blocking_unclipped_channels():
     x = np.array([[[0, 0, 0], [0, 12, 83], [255, 255, 255]]], np.float32)
-    y = shape_light(x, x + 12, x.mean(axis=2, keepdims=True) / 255, dict(depth=100, shifts=[0] * 6), 1)
+    outside = x + 12
+    outside[:, 0] = x[:, 0] - 12
+    y = shape_light(x, outside, x.mean(axis=2, keepdims=True) / 255, dict(depth=100, shifts=[0] * 6), 1)
     assert np.allclose(y[:, ::2], x[:, ::2])
     assert y[0, 1, 0] > 0
     assert y.min() >= 0 and y.max() <= 255
+
+
+def test_layering_never_undoes_existing_highlight_or_shadow_recovery():
+    source = np.array([[[0, 1, 2], [5, 7, 9], [249, 247, 246], [255, 255, 255]]], dtype=np.float32)
+    recovered = source.copy()
+    recovered[:, :2] += 11
+    recovered[:, 2:] -= 13
+    t = dict(depth=100, shifts=[-4, 9, 6, 0, 0, 0])
+    out = shape_light(source, recovered, source.mean(axis=2, keepdims=True) / 255, t, 1)
+    assert np.all(out[:, 2:] <= recovered[:, 2:] + 1e-4)
+    assert np.all(out[:, :2] >= recovered[:, :2] - 1e-4)
+    assert np.allclose(out, recovered)
