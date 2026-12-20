@@ -72,7 +72,7 @@ def settings(recipe, f):
     if not 0 <= amount <= 1:
         raise ValueError("强度越界")
     params = recipe.get("params") or STYLES[recipe["name"]]
-    ev = np.clip((125 - f["brightness"]) / 145, -0.45, 0.5)
+    ev = 0 if recipe.get("learned") else np.clip((125 - f["brightness"]) / 145, -0.45, 0.5)
     p = {k: round(v if k.endswith("Hue") else v * amount) for k, v in params.items() if k in LIMITS}
     p["Exposure2012"] = round(float((params.get("Exposure2012", 0) + ev) * amount), 2)
     return {k: max(LIMITS[k][0], min(LIMITS[k][1], v)) for k, v in p.items()}
@@ -133,6 +133,25 @@ def hue(value):
     return cv2.cvtColor(np.float32([[[value, 1, 1]]]), cv2.COLOR_HSV2RGB)[0, 0] - 0.5
 
 
+def portrait_color(pixels, output, base, lum, recipe, y, width, height):
+    """Feather face adjustments in full-image coordinates, preserving shadow and fabric detail."""
+    prefs = recipe["learned"]
+    amount = recipe["amount"] / 100
+    neutral = np.clip(1 - np.ptp(pixels, axis=2, keepdims=True) / 32, 0, 1)
+    highlights = np.clip((lum - 0.62) * 3, 0, 1) * neutral
+    output += (base - output) * highlights * 0.8
+    red, yellow = prefs["skin"]
+    color = np.array([red * 0.6, -red * 0.35, -yellow * 0.65], dtype=np.float32)
+    for cx, cy, fw, fh in prefs["regions"]:
+        if (cy + fh) * height < y or (cy - fh) * height > y + len(pixels):
+            continue
+        xx = ((np.arange(width, dtype=np.float32) / width - cx) / fw) ** 2
+        yy = ((np.arange(y, y + len(pixels), dtype=np.float32) / height - cy) / fh) ** 2
+        mask = np.clip(1.3 - 3.4 * (xx[None, :] + yy[:, None]), 0, 1)[:, :, None]
+        mask *= 4 * lum * (1 - lum)
+        output += mask * ((base - output) * 0.5 + (color + prefs["lift"]) * amount)
+
+
 def render(im, recipe, f, cancel=None):
     if not recipe["amount"]:
         return im.copy()
@@ -141,6 +160,10 @@ def render(im, recipe, f, cancel=None):
     w, h = im.shape[1::-1] if high else im.size
     target = recipe.get("target")
     wb = np.clip((np.mean(f["rgb"]) - np.array(f["rgb"])) * 0.12, -6, 6)
+    learned = recipe.get("learned")
+    if learned:
+        tint, warmth = learned["tint"]
+        wb = np.array([0.8 * tint + 0.45 * warmth, -0.5 * tint, -0.9 * warmth])
     if target:
         delta = np.array(target) - np.array(f["rgb"])
         wb += np.clip((delta - delta.mean()) * 0.35, -18, 18) * recipe.get("color", 100) / 100
@@ -177,6 +200,8 @@ def render(im, recipe, f, cancel=None):
         if monochrome:
             # Eliminate local white-balance residuals at full desaturation.
             b = np.repeat(base.mean(axis=2, keepdims=True), 3, axis=2)
+        elif learned and recipe.get("protect", True):
+            portrait_color(a, b, base, lum, recipe, y, w, h)
         elif recipe.get("protect", True):
             skin = (
                 (a[:, :, 0] > a[:, :, 1])

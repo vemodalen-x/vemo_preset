@@ -26,6 +26,7 @@ from .develop import develop
 from .editing import Editing
 from .example import sample
 from .images import read
+from .lab import Lab, open_ballot
 from .publish import Ledger
 from .ranking import DIMS, WEIGHTS, choose, eligible, preferred_opener, ranked
 from .review import OpenerReview
@@ -79,10 +80,10 @@ def logo():
     return QIcon(im)
 
 
-class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
+class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop, Lab):
     def __init__(self, root=None, config=None):
         super().__init__()
-        self.setWindowTitle("Vemo Studio  2.2   /   摄影创作者工作台")
+        self.setWindowTitle("Vemo Studio  3.0   /   摄影创作者工作台")
         self.setWindowIcon(logo())
         self.resize(1440, 900)
         self.setMinimumSize(1050, 660)
@@ -149,6 +150,7 @@ class Main(QMainWindow, Editing, Connections, Studio, Coaching, Workshop):
         )
         self.projects.activated.connect(self.switch)
         layout_box.addWidget(self.projects)
+        layout_box.addWidget(btn("审美实验室", self.taste_lab, "primary"))
         self.nav = [None] * len(TABS)
         for heading, indices in [("创作与运营", [9, 6, 7, 8]), ("摄影与发布", range(6))]:
             layout_box.addSpacing(8)
@@ -894,7 +896,23 @@ def main():
     app.setApplicationName("VemoPreset")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
-    window = Main(os.environ.get("VEMO_HOME"))
+    home = os.environ.get("VEMO_HOME")
+    if "--home" in sys.argv:
+        index = sys.argv.index("--home")
+        if index + 1 >= len(sys.argv) or sys.argv[index + 1].startswith("--"):
+            return 2
+        home = sys.argv[index + 1]
+    if "--blind" in sys.argv:
+        index = sys.argv.index("--blind")
+        if index + 1 >= len(sys.argv):
+            return 2
+        return open_ballot(None, Path(sys.argv[index + 1]), Library(home) if home else None)
+    local = (
+        QSettings(str(Path(home) / "studio.ini"), QSettings.IniFormat)
+        if home and ("--lab" in sys.argv or "--home" in sys.argv)
+        else None
+    )
+    window = Main(home, local)
 
     def message(kind, exc, tb):
         if issubclass(kind, KeyboardInterrupt):
@@ -904,6 +922,8 @@ def main():
 
     sys.excepthook = message
     window.show()
+    if "--lab" in sys.argv:
+        QTimer.singleShot(100, window.taste_lab)
     if "--example" in sys.argv:
         QTimer.singleShot(100, window.demo)
     return app.exec()

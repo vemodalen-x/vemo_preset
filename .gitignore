@@ -11,3 +11,11 @@ dist/
 *.sqlite*
 *.log
 .vemo/
+Vemo-??????????/
+Vemo-picks-*/
+deck.json
+votes.json
+choices.json
+taste.json
+gallery.json
+studio.ini

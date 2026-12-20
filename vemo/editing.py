@@ -280,6 +280,10 @@ class Editing:
         rec = recipe_for(self.s, k)
         add(label(e.get("source", "本地近似预览"), "chip"))
         presets = combo(list(STYLES) + list(TONES) + list(self.s["custom"]), rec["name"])
+        if rec.get("learned"):
+            title = "个人学习 · " + rec["learned"]["style"]
+            presets.addItem(title)
+            presets.setCurrentText(title)
         amount = num(rec["amount"])
         protect = QCheckBox("保护肤色")
         protect.setChecked(rec.get("protect", True))
@@ -299,6 +303,8 @@ class Editing:
 
         def recipe():
             name = presets.currentText()
+            if rec.get("learned") and name == title:
+                return dict(rec, amount=amount.value(), protect=protect.isChecked())
             result = dict(name=name, amount=amount.value(), protect=protect.isChecked())
             if name in self.s["custom"]:
                 result["params"] = self.s["custom"][name]
@@ -314,11 +320,14 @@ class Editing:
                 if scope == 0
                 else [i for i in self.photos if self.group(i) == self.group(k)]
             )
+            value = recipe()
+            if value.get("learned") and any(photo != k for photo in ids):
+                return self.apply_personal_group(ids, value)
             count = 0
             for photo in ids:
                 if self.edit(photo).get("return"):
                     continue
-                self.s["edits"].setdefault(photo, {})["recipe"] = recipe()
+                self.s["edits"].setdefault(photo, {})["recipe"] = deepcopy(value)
                 count += 1
             self.save(f"调色 {count} 张 · 回传片保留")
 

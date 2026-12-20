@@ -1,8 +1,18 @@
-# Vemo Preset · Vemo Studio 2.2
+# Vemo Preset · Vemo Studio 3.0
+
+[审美实验室与盲选](docs/taste.md) · [人像审美参考库](docs/references.md)
 
 [摄影研习室](docs/workshop.md) · [创作与获客指南](docs/creator.md) · [Lightroom Classic 安装](docs/lightroom.md) · [AI 和官方平台授权](docs/integrations.md) · [实测结果与限制](docs/validation.md)
 
 面向摄影新手的简体中文桌面工作台，目标平台为 Windows 11 x64。当前提供源码、启动器、Lightroom Classic Lua 插件、可选的 Instagram 授权中转服务和 Windows 构建流程。跨平台核心与 Qt 界面已在 Linux 上测试，Windows、Adobe 和线上平台的验证状态见 [测试报告](docs/validation.md)。
+
+## 3.0 个人调色与盲选
+
+- **学习手修习惯**　在「审美实验室」选择手修 JPG 和原片目录，用相机、时间和文件名配对。按场景估计光线与肤色调整，既有回传片会保留。
+- **分类参考**　浏览自己的样片，也可按题材或作者查找六类摄影、杂志与技术练习。仅点击外部来源时才打开浏览器。
+- **逐张盲选**　对照个人、画报和封面三个方向。每张重新打乱顺序，允许都不选和改选。完成后揭晓，按明暗保留选择，导出所选文件。
+
+运行 `python app.py --lab` 打开实验室，或用 `python app.py --blind "盲选包目录"` 继续评选。私有照片、学习记录和投票由用户在本机创建，不随程序发布。
 
 ## 人像选片更新
 

@@ -50,6 +50,7 @@ QPushButton:pressed {background:#191b1f}
 QPushButton:disabled {color:#717780;border-color:#303338;background:#23272b}
 QPushButton#primary {color:#241e18; background:#ffd095;border:0;font-weight:bold;padding:9px 14px}
 QPushButton#primary:hover {background:#ffe3be}
+QPushButton#primary:disabled {color:#9ba1aa;background:#2d3238}
 QPushButton#nav {text-align:left;font-size:14px;padding:7px 10px;border:none;background:transparent;color:#b5bdc5}
 QPushButton#nav:hover {background:#272b32}
 QPushButton#nav:checked {background:#3a322b;color:#ffd095;font-weight:bold}
@@ -208,9 +209,10 @@ class Form(QDialog):
         self.form.addRow(w)
         return w
 
-    def finish(self, text="保存"):
+    def finish(self, text="保存", *, cancel=True):
         self.l.addStretch()
-        self.outer.addWidget(row(None, btn("取消", self.reject), btn(text, self.accept, "primary")))
+        actions = [btn("取消", self.reject)] if cancel else []
+        self.outer.addWidget(row(None, *actions, btn(text, self.accept, "primary")))
         return self.exec()
 
     def accept(self):
@@ -464,6 +466,7 @@ def compare(parent, pairs, title):
         )
     )
     d.exec()
+    d.deleteLater()
 
 
 def filmstrip():
