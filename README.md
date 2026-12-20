@@ -1,10 +1,16 @@
-# Vemo Preset · Vemo Studio 3.0.1
+# Vemo Preset · Vemo Studio 3.0.2
 
 [审美实验室与盲选](docs/taste.md) · [人像审美参考库](docs/references.md)
 
 [摄影研习室](docs/workshop.md) · [创作与获客指南](docs/creator.md) · [Lightroom Classic 安装](docs/lightroom.md) · [AI 和官方平台授权](docs/integrations.md) · [实测结果与限制](docs/validation.md)
 
 面向摄影新手的简体中文桌面工作台，目标平台为 Windows 11 x64。当前提供源码、启动器、Lightroom Classic Lua 插件、可选的 Instagram 授权中转服务和 Windows 构建流程。跨平台核心与 Qt 界面已在 Linux 上测试，Windows、Adobe 和线上平台的验证状态见 [测试报告](docs/validation.md)。
+
+## 3.0.2 双轮对照与人像光色
+
+- 在「审美实验室」单选一张，点「影调对照」。三栏同步查看原片预览、基础配方与当前设置，可以先放大检查脸颊和衣料再应用。
+- 「通透」调节中间调和局部反差。「电影氛围」分开控制冷暗部和暖亮部的色彩关系，减轻强色背景的干扰。两项都可归零。
+- 「参考第二轮光色」只在已明确配对的同系列对照达到三张时开放。第一轮决定方向，第二轮辅助估计画面与主脸各自需要的补光。旧包保持独立，详见[双轮流程](docs/taste.md#双轮对照与影调预览)。
 
 ## 3.0.1 影调与偏好
 

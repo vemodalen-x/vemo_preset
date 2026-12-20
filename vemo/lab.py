@@ -6,15 +6,16 @@ from statistics import median
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QListWidget, QMessageBox
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QLineEdit, QListWidget, QMessageBox
 
 from .ballot_ui import BlindReview
-from .blind import Ballot, make_deck
+from .blind import BENCHMARK, Ballot, make_deck
 from .develop import render
 from .feedback import differences, eligible, finish_recipe, record, signature, theme_name
 from .fieldnotes import STUDIES, find_studies
 from .images import read
 from .lookbook import build_index, filter_index
+from .paired import PAIRS, combine, is_linked, update_benchmark
 from .regions import FaceDialog
 from .taste import (
     SCENES,
@@ -28,7 +29,7 @@ from .taste import (
     scene,
 )
 from .util import check_cancel
-from .widgets import Form, btn, combo, label, num, row, show_image
+from .widgets import Form, btn, combo, compare, label, num, row, show_image
 
 PROFILE = "taste-profile-v1"
 GALLERY = "private-gallery-v1"
@@ -47,12 +48,15 @@ def store_choices(db, key, reports, frames=()):
 
 def open_ballot(parent, folder, db):
     def save(key, rows):
-        if db:
+        if db and ballot.benchmark:
+            update_benchmark(db, key, rows)
+        elif db:
             store_choices(db, key, rows, ballot.frames)
 
     try:
         ballot = Ballot(folder)
-        dialog = BlindReview(parent, ballot, None if ballot.benchmark else save)
+        independent = ballot.benchmark and not is_linked(db, ballot.key)
+        dialog = BlindReview(parent, ballot, None if independent else save)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as e:
         QMessageBox.warning(parent, "盲选包无法打开", str(e))
         return 1
@@ -62,7 +66,7 @@ def open_ballot(parent, folder, db):
 
 
 def show_preferences(parent, votes):
-    d = Form(parent, "我的盲选偏好", 700, 590)
+    d = Form(parent, "我的盲选偏好", 740, 670)
     d.note("只比较你在同一画面中选中的版本和另外两版。评选表达相对偏好，不代表成片已经满意。")
     for theme in dict.fromkeys(v.get("theme", "") for v in votes):
         group = [v for v in votes if v.get("theme", "") == theme]
@@ -85,6 +89,16 @@ def show_preferences(parent, votes):
             return f"{median(values):+.1f}（{len(values)} 张）" if len(values) >= 3 else "样本不足"
 
         d.note(f"中间调差值   {describe(cols[1])}     面部亮度差值   {describe(cols[3])}", "")
+        paired = [v for v in active if v.get("control") in BENCHMARK]
+        if paired:
+            counts = Counter(v["control"] for v in paired)
+            d.note(
+                f"同图对照 {len(paired)} 张    /    "
+                + "    ".join(f"{s} {counts[s]}" for s in BENCHMARK),
+                "accent",
+            )
+            change = [v["change"][3] for v in paired if len(v.get("change", ())) >= 4]
+            d.note("第二轮所选与第一轮所选的面部亮度差    " + describe(change))
     d.note(
         "以上为同图差值的中位数，正数表示更亮。中间调用灰度，面部用 Lab 亮度，各自按 0–255 计。不同构图和光线可能影响结果。调色只使用部分差值。"
     )
@@ -208,11 +222,14 @@ def lookbook(parent, index):
 
 
 class Lab:
+    def preference_rows(self):
+        return combine(self.db.cache(VOTES) or {}, self.db.cache(PAIRS) or {})
+
     def taste_lab(self):
         data = self.db.cache(PROFILE)
         gallery = self.db.cache(GALLERY)
-        votes = [v for group in (self.db.cache(VOTES) or {}).values() for v in group]
-        d = Form(self, "审美实验室   /   3.0.1", 760, 690)
+        votes = self.preference_rows()
+        d = Form(self, "审美实验室   /   3.0.2", 802, 725)
         d.note("01    参考与观察", "accent")
         d.form.addRow(
             row(
@@ -261,7 +278,31 @@ class Lab:
                 None,
             )
         )
-        d.note("层次为 0 时沿用原调色。提高层次可拉开中间调，减轻白衣过曝和暗部堵塞。")
+        theme = theme_name(self.s["theme"])
+        scoped = eligible(votes, theme)
+        matched = sum("control" in v for v in scoped)
+        paired = QCheckBox(f"参考第二轮光色（{matched} 张）")
+        paired.setChecked(matched >= 3)
+        paired.setToolTip("同一系列至少需要三张有效同图对照，按盲选偏好并启用影调层次时生效。")
+
+        def enable_paired(*_):
+            paired.setEnabled(bool(matched >= 3 and style.currentIndex() == 0 and depth.value()))
+
+        style.currentIndexChanged.connect(enable_paired)
+        depth.valueChanged.connect(enable_paired)
+        enable_paired()
+        clarity = num(55)
+        cinema = num(60 if theme == "复古港风" else 28)
+        d.form.addRow(row(label("通透 %"), clarity, label("电影氛围 %"), cinema, None, paired))
+        d.note("通透控制局部明暗。电影氛围调整冷暖与背景浓度。双轮模式单独处理背景与人脸。")
+
+        def settings():
+            return dict(
+                paired=paired.isEnabled() and paired.isChecked(),
+                clarity=clarity.value(),
+                cinema=cinema.value(),
+            )
+
         ids = self.selected() if self.page < 4 else []
         available = [k for k in ids if not self.edit(k).get("return")]
         mark = btn("指定人脸", lambda: execute(lambda: self.mark_face(available[0])))
@@ -274,23 +315,45 @@ class Lab:
             "应用到选中照片",
             lambda: execute(
                 lambda: self.personalize(
-                    available, data, style.currentText(), strength.value(), votes, depth=depth.value()
+                    available,
+                    data,
+                    style.currentText(),
+                    strength.value(),
+                    votes,
+                    depth=depth.value(),
+                    **settings(),
                 )
             ),
         )
         create = btn(
             "制作三版盲选包",
             lambda: execute(
-                lambda: self.blind_render(available, data, strength.value(), depth.value())
+                lambda: self.blind_render(
+                    available, data, strength.value(), depth.value(), clarity.value(), cinema.value()
+                )
             ),
         )
         for button in [apply, create]:
             button.setEnabled(bool(data and available))
-        d.form.addRow(
-            row(apply, create, btn("打开盲选包", lambda: execute(self.browse_ballot), "primary"))
+        preview = btn(
+            "影调对照",
+            lambda: execute(
+                lambda: self.preview_light(
+                    available[0],
+                    data,
+                    style.currentText(),
+                    strength.value(),
+                    depth.value(),
+                    scoped,
+                    settings(),
+                )
+            ),
+            "primary",
         )
-        theme = theme_name(self.s["theme"])
-        scoped = eligible(votes, theme)
+        preview.setEnabled(bool(data and len(available) == 1 and len(ids) == 1))
+        d.form.addRow(
+            row(preview, apply, create, btn("打开盲选包", lambda: execute(self.browse_ballot)))
+        )
         d.note(
             f"{theme}   /   参考 {len(scoped)} 票，共 {len(votes)} 条记录。按系列和明暗推荐，平票或无票使用个人版。"
         )
@@ -303,6 +366,26 @@ class Lab:
 
         d.finish("关闭", cancel=False)
         d.deleteLater()
+
+    def preview_light(self, k, data, style, strength, depth, votes, settings):
+        photo = self.photos[k]
+
+        def work(p, c):
+            pred = self.predict_for(k, data, detector())
+            source = read(photo["path"], 1800)
+            baseline = finish_recipe(pred, style, strength, depth, votes)
+            target = finish_recipe(pred, style, strength, depth, votes, **settings)
+            return [
+                ("原片预览", source),
+                ("仅基础调色", render(source, baseline, photo["f"], c)),
+                ("当前设置", render(source, target, photo["f"], c)),
+            ]
+
+        self.run(
+            "比较影调",
+            work,
+            lambda views: compare(self, views, "影调对照    /    同一取景，滚轮同步放大"),
+        )
 
     def browse_ballot(self):
         path = QFileDialog.getExistingDirectory(self, "选择含 deck.json 的目录")
@@ -380,7 +463,7 @@ class Lab:
             return self.inform("没有可应用的照片，已跳过外部回传。")
         prefs = value["learned"]
         auto = prefs.get("automatic", False)
-        votes = [v for group in (self.db.cache(VOTES) or {}).values() for v in group] if auto else []
+        votes = self.preference_rows() if auto else []
         self.personalize(
             available,
             data,
@@ -389,9 +472,11 @@ class Lab:
             votes,
             value.get("protect", True),
             prefs.get("tone", {}).get("depth", 0),
+            paired=prefs.get("paired", False),
+            **prefs.get("light", {}),
         )
 
-    def personalize(self, ids, data, style, strength, votes, protect=True, depth=70):
+    def personalize(self, ids, data, style, strength, votes, protect=True, depth=70, **settings):
         scoped = eligible(votes, self.s["theme"])
 
         def work(p, c):
@@ -401,7 +486,7 @@ class Lab:
                 check_cancel(c)
                 p(i, len(ids), "估计场景调色")
                 prediction = self.predict_for(k, data, model)
-                results[k] = finish_recipe(prediction, style, strength, depth, scoped)
+                results[k] = finish_recipe(prediction, style, strength, depth, scoped, **settings)
                 results[k]["protect"] = protect
             check_cancel(c)
             return results
@@ -414,7 +499,7 @@ class Lab:
 
         self.run("应用个人调色", work, done)
 
-    def blind_render(self, ids, data, strength, depth=70):
+    def blind_render(self, ids, data, strength, depth=70, clarity=0, cinema=0):
         if not strength:
             return self.inform("请设置大于零的强度，避免生成三个相同版本。")
         path = QFileDialog.getExistingDirectory(self, "选择本地盲选包保存位置")
@@ -430,7 +515,14 @@ class Lab:
                 im = read(photo["path"], 2400)
                 prediction = self.predict_for(k, data, model)
                 images = {
-                    s: render(im, finish_recipe(prediction, s, strength, depth, []), photo["f"], c)
+                    s: render(
+                        im,
+                        finish_recipe(
+                            prediction, s, strength, depth, [], clarity=clarity, cinema=cinema
+                        ),
+                        photo["f"],
+                        c,
+                    )
                     for s in SIDES
                 }
                 tones = {s: signature(image, prediction["regions"]) for s, image in images.items()}

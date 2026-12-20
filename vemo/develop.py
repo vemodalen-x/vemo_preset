@@ -15,6 +15,14 @@ from PIL import Image, ImageDraw
 from .bridge import LIMITS
 from .feedback import shape_light
 from .images import RAW, SRGB, read, stable_icc
+from .lighting import (
+    balance_light,
+    exposure_plan,
+    face_mask,
+    finish_light,
+    light_proxy,
+    luminance_guide,
+)
 from .util import check_cancel, fingerprint, uid
 
 STYLES = {
@@ -169,6 +177,15 @@ def render(im, recipe, f, cancel=None):
     target = recipe.get("target")
     wb = np.clip((np.mean(f["rgb"]) - np.array(f["rgb"])) * 0.12, -6, 6)
     learned = recipe.get("learned")
+    illumination = learned.get("light") if learned else None
+    adapt = learned and learned.get("targets")
+    detail = illumination and illumination["clarity"]
+    proxy = light_proxy(im) if detail or adapt else None
+    guide = luminance_guide(proxy) if detail else None
+    balance = exposure_plan(proxy, recipe) if adapt else None
+    primary = []
+    if balance and recipe.get("protect", True) and learned["regions"]:
+        primary = [max(learned["regions"], key=lambda r: r[2] * r[3])]
     if learned:
         tint, warmth = learned["tint"]
         wb = np.array([0.8 * tint + 0.45 * warmth, -0.5 * tint, -0.9 * warmth])
@@ -220,8 +237,23 @@ def render(im, recipe, f, cancel=None):
             b[skin] = 0.7 * base[skin] + 0.3 * b[skin]
         yy = (np.arange(y, y + len(a), dtype="float32")[:, None, None] * 2 / h - 1) ** 2
         b *= 1 + (x + yy) ** 2 * p.get("PostCropVignetteAmount", 0) * 0.0025
+        subject = 0
+        if learned and (illumination or learned.get("paired")) and recipe.get("protect", True):
+            subject = face_mask(learned["regions"], w, h, y, len(a))
         if learned and learned.get("tone"):
-            b = shape_light(a, b, lum, learned["tone"], recipe["amount"] / 100)
+            b = shape_light(
+                a,
+                b,
+                lum,
+                learned["tone"],
+                recipe["amount"] / 100,
+                subject if learned.get("paired") else 0,
+            )
+        if balance:
+            broad_mask = face_mask(primary, w, h, y, len(a), broad=True) if primary else 0
+            b = balance_light(b, balance, broad_mask)
+        if illumination:
+            b = finish_light(a, b, recipe, guide, y, w, h, subject)
         b += rng.standard_normal(lum.shape, dtype="float32") * (p.get("GrainAmount", 0) * 0.18)
         if high:
             out[y : y + len(a)] = np.rint(np.clip(b, 0, 255) * 257).astype("uint16")

@@ -5,6 +5,7 @@ from statistics import median
 import cv2
 import numpy as np
 
+from .paired import paired_shifts, paired_targets, valid_tones
 from .taste import SIDES, recipe, recommended
 
 
@@ -25,7 +26,10 @@ def signature(image, regions):
     """Same framing across candidates. Measure gray percentiles and optional central face Lab."""
     proxy = image.copy()
     proxy.thumbnail((640, 640))
-    rgb = np.asarray(proxy.convert("RGB"))
+    return measure_rgb(np.asarray(proxy.convert("RGB")), regions)
+
+
+def measure_rgb(rgb, regions):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     values = np.percentile(gray, [10, 50, 90]).round(2).tolist()
     if regions:
@@ -42,16 +46,7 @@ def signature(image, regions):
 
 
 def valid_signatures(tones):
-    if not isinstance(tones, dict) or set(tones) != set(SIDES):
-        return False
-    for vector in tones.values():
-        if not isinstance(vector, list) or len(vector) not in (3, 6):
-            return False
-        if any(type(x) not in (int, float) or not -128 <= x <= 255 for x in vector):
-            return False
-        if not 0 <= vector[0] <= vector[1] <= vector[2]:
-            return False
-    return True
+    return valid_tones(tones, SIDES)
 
 
 def record(vote, frame, previous):
@@ -93,7 +88,7 @@ def observed_shifts(votes):
     return result
 
 
-def finish_recipe(prediction, style, strength, depth, votes):
+def finish_recipe(prediction, style, strength, depth, votes, *, paired=False, clarity=0, cinema=0):
     """Keep the photographer's paired edits as the base. Save the response in each recipe."""
     auto = style not in SIDES
     direction = recommended(votes, prediction["scene"]) if auto else style
@@ -104,11 +99,23 @@ def finish_recipe(prediction, style, strength, depth, votes):
         if not 0 <= depth <= 100:
             raise ValueError("影调层次必须在 0 到 100 之间")
         shifts = observed_shifts(votes) if auto else [0] * 6
+        controls = [v for v in votes if "control" in v and v["style"] in SIDES]
+        if paired and auto and len(controls) >= 3:
+            local = [v for v in controls if v["scene"] == prediction["scene"]]
+            matched = local if len(local) >= 3 else controls
+            shifts = paired_shifts(matched, shifts)
+            value["learned"]["paired"] = True
+            if targets := paired_targets(matched):
+                value["learned"]["targets"] = targets
         value["learned"]["tone"] = dict(depth=depth, shifts=shifts)
+    if not 0 <= clarity <= 100 or not 0 <= cinema <= 100:
+        raise ValueError("通透与电影氛围必须在 0 到 100 之间")
+    if clarity or cinema:
+        value["learned"]["light"] = dict(clarity=clarity, cinema=cinema)
     return value
 
 
-def shape_light(source, developed, lum, tone, amount):
+def shape_light(source, developed, lum, tone, amount, subject=0):
     """Protect the ends of the source scale. Change the midtone slope without a lifted black floor."""
     strength = tone["depth"] * 0.01 * amount
     low, mid, high = tone["shifts"][:3]
@@ -126,7 +133,7 @@ def shape_light(source, developed, lum, tone, amount):
     output_lum = developed.mean(axis=2, keepdims=True) / 255
     headroom = np.minimum(1 - np.maximum(output_lum, lum), np.minimum(output_lum, lum))
     fade = np.clip((headroom - 0.04) / 0.16, 0, 1)
-    curve = (28 * (lum - 0.44) + delta) * bell * fade
+    curve = (28 * (lum - 0.44) + delta * (1 - subject)) * bell * fade
     response = change * (1 - strength * edge) + curve * strength
     # Scale the correction equally in all channels so saturated colors retain hue.
     room = np.where(response >= 0, 255 - source, source) / np.maximum(1e-4, np.abs(response))

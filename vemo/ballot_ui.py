@@ -24,7 +24,7 @@ class BlindReview(QDialog):
         super().__init__(parent)
         self.ballot = ballot
         self.on_reveal = on_reveal
-        self.setWindowTitle("Vemo Studio 3.0.1   /   盲选放映室")
+        self.setWindowTitle("Vemo Studio 3.0.2   /   盲选放映室")
         self.resize(
             min(1470, QApplication.primaryScreen().availableGeometry().width() - 32),
             min(930, QApplication.primaryScreen().availableGeometry().height() - 64),
@@ -172,14 +172,21 @@ class BlindReview(QDialog):
             for i, r in enumerate(reports)
         ]
         if self.on_reveal:
-            self.on_reveal(self.ballot.key, reports)
+            try:
+                self.on_reveal(self.ballot.key, reports)
+            except (ValueError, OSError) as e:
+                QMessageBox.warning(self, "投票已保存，偏好未更新", str(e))
+                return
         dialog = QMessageBox(self)
         dialog.setTextFormat(Qt.PlainText)
         dialog.setWindowTitle("盲选结果")
         dialog.setText(heading)
         dialog.setDetailedText("\n".join(lines))
+        notice = ""
+        if self.ballot.benchmark:
+            notice = "已更新关联的光色对照。" if self.on_reveal else "独立对照包不参与偏好学习。"
         dialog.setInformativeText(
-            "展开详细信息查看逐张选择。导出会复制选中的成片和结果表，跳过「都不选」。"
+            notice + "展开详细信息查看逐张选择。导出会复制选中的成片和结果表，跳过「都不选」。"
         )
         export = dialog.addButton("导出所选", QMessageBox.AcceptRole)
         dialog.addButton("返回", QMessageBox.RejectRole)
