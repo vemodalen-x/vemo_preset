@@ -225,8 +225,8 @@ def test_desktop_review_and_non_destructive_apply(tmp_path, monkeypatch):
     ids = list(w.photos)[:2]
     expected = {w.photos[pid]["path"]: [[0.2 + i * 0.5, 0.5, 0.3, 0.4]] for i, pid in enumerate(ids)}
 
-    def predict(data, path, model):
-        return dict(delta=[0] * 9, scene="日常", regions=expected[path])
+    def predict(data, path, model, regions=None):
+        return dict(delta=[0] * 9, scene="日常", regions=expected[path] if regions is None else regions)
 
     monkeypatch.setattr("vemo.lab.predict_photo", predict)
     w.apply_personal_group(ids, dict(learned={"style": "画报"}, amount=54, protect=False))
@@ -234,6 +234,15 @@ def test_desktop_review_and_non_destructive_apply(tmp_path, monkeypatch):
         r = w.edit(pid)["recipe"]
         assert r["learned"]["regions"] == expected[w.photos[pid]["path"]]
         assert r["amount"] == 54 and not r["protect"]
+    manual = [[0.3, 0.4, 0.12, 0.17]]
+    w.set_face_regions(k, manual, [])
+    w.personalize(ids, profile(), "封面", 70, [])
+    assert w.edit(k)["recipe"]["learned"]["regions"] == manual
+    w.set_face_regions(k, [], manual)
+    assert w.predict_for(k, profile(), None)["regions"] == []
+    w.set_face_regions(k, None, manual)
+    assert "face_regions" not in w.edit(k)
+    assert w.edit(k)["recipe"]["learned"]["regions"] == manual
     w.close()
 
 
@@ -259,3 +268,32 @@ def test_benchmark_is_separate_and_ties_favor_personal(tmp_path, monkeypatch):
     assert not db.cache(VOTES)
     votes = [dict(scene="明亮", style=style) for style in ("画报", "封面")]
     assert taste.recommended(votes, "明亮") == "个人"
+
+
+def test_manual_face_drag_and_auto_restore():
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtTest import QTest
+
+    from vemo.regions import FaceDialog, face_box
+
+    assert face_box(QPointF(60, 40), QPointF(-10, -2), QRectF(0, 0, 120, 80)) == [0.25, 0.25, 0.5, 0.5]
+    assert face_box(QPointF(0, 0), QPointF(1, 5), QRectF(0, 0, 120, 80)) is None
+    app = QApplication.instance() or QApplication([])
+    d = FaceDialog(None, Image.new("RGB", (480, 640)), [[0.6, 0.3, 0.2, 0.2]], None)
+    d.show()
+    app.processEvents()
+    v = d.view
+    v.fit()
+    assert v.override is None and len(v.rings) == 1
+    v.scale(1.3, 1.3)
+    start = v.mapFromScene(QPointF(120, 160))
+    end = v.mapFromScene(QPointF(240, 320))
+    QTest.mousePress(v.viewport(), Qt.LeftButton, pos=start)
+    QTest.mouseMove(v.viewport(), end)
+    QTest.mouseRelease(v.viewport(), Qt.LeftButton, pos=end)
+    assert np.allclose(v.override, [[0.375, 0.375, 0.25, 0.25]], atol=0.008)
+    v.select([])
+    assert v.override == [] and len(v.rings) == 0
+    v.select(None)
+    assert v.override is None and len(v.rings) == 1
+    d.close()

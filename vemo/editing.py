@@ -387,7 +387,7 @@ class Editing:
     def reset_edits(self):
         for k in self.selected():
             e = self.s["edits"].setdefault(k, {})
-            for key in ["return", "return_info", "mask", "source", "strength"]:
+            for key in ["return", "return_info", "mask", "source", "strength", "face_regions"]:
                 e.pop(key, None)
             e["recipe"] = dict(name="自然人像", amount=0, protect=True)
         self.save("还原原片")

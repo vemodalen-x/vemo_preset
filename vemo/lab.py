@@ -13,10 +13,12 @@ from .develop import render
 from .fieldnotes import STUDIES, find_studies
 from .images import read
 from .lookbook import build_index, filter_index
+from .regions import FaceDialog
 from .taste import (
     SCENES,
     SIDES,
     detector,
+    face_regions,
     learn,
     match_pairs,
     predict_photo,
@@ -209,6 +211,9 @@ class Lab:
         d.form.addRow(row(style, label("强度 %", wrap=False), strength, None))
         ids = self.selected() if self.page < 4 else []
         available = [k for k in ids if not self.edit(k).get("return")]
+        mark = btn("指定人脸", lambda: execute(lambda: self.mark_face(available[0])))
+        mark.setEnabled(len(ids) == 1 and len(available) == 1)
+        d.form.addRow(row(mark, label("单选一张，可手动框选侧脸或跳过背影。", "muted"), None))
         d.note(
             f"选择了 {len(ids)} 张，将处理 {len(available)} 张。跳过已有外部回传。应用配方可撤销，制作盲选包不改当前编辑。"
         )
@@ -244,6 +249,37 @@ class Lab:
         path = QFileDialog.getExistingDirectory(self, "选择含 deck.json 的目录")
         if path:
             open_ballot(self, path, self.db)
+
+    def mark_face(self, k):
+        path = self.photos[k]["path"]
+
+        def load(p, c):
+            regions = face_regions(read(path, 384), detector())
+            check_cancel(c)
+            return read(path, 1600), regions
+
+        def present(result):
+            image, automatic = result
+            d = FaceDialog(self, image, automatic, self.edit(k).get("face_regions"))
+            if d.exec():
+                self.set_face_regions(k, d.view.override, automatic)
+            d.deleteLater()
+
+        self.run("读取人脸区域", load, present)
+
+    def set_face_regions(self, k, regions, automatic):
+        edit = self.s["edits"].setdefault(k, {})
+        if regions is None:
+            edit.pop("face_regions", None)
+        else:
+            edit["face_regions"] = regions
+        active = edit.get("recipe", {}).get("learned")
+        if active:
+            active["regions"] = automatic if regions is None else regions
+        self.save("更新人脸位置")
+
+    def predict_for(self, k, data, model):
+        return predict_photo(data, self.photos[k]["path"], model, self.edit(k).get("face_regions"))
 
     def index_photos(self):
         path = QFileDialog.getExistingDirectory(self, "选择要浏览的手修 JPG 目录")
@@ -294,7 +330,7 @@ class Lab:
             for i, k in enumerate(ids):
                 check_cancel(c)
                 p(i, len(ids), "估计场景调色")
-                prediction = predict_photo(data, self.photos[k]["path"], model)
+                prediction = self.predict_for(k, data, model)
                 direction = style if style in SIDES else recommended(votes, prediction["scene"])
                 results[k] = recipe(prediction, direction, strength)
                 results[k]["protect"] = protect
@@ -323,7 +359,7 @@ class Lab:
                 p(i, len(ids), "从原片生成三种方向")
                 photo = self.photos[k]
                 im = read(photo["path"], 2400)
-                prediction = predict_photo(data, photo["path"], model)
+                prediction = self.predict_for(k, data, model)
                 images = {s: render(im, recipe(prediction, s, strength), photo["f"], c) for s in SIDES}
                 yield dict(series="试片", scene=prediction["scene"], images=images)
 

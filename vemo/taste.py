@@ -192,14 +192,12 @@ def predict(profile, x):
     )
 
 
-def predict_photo(profile, path, model):
-    im = read(path, 384)
-    result = predict(profile, observations(im)[0])
+def face_regions(im, model):
     gray = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY)
     boxes = model.detectMultiScale(
         cv2.equalizeHist(gray), scaleFactor=1.12, minNeighbors=6, minSize=(32, 32)
     )
-    result["regions"] = [
+    return [
         [
             (int(x) + w * 0.5) / im.width,
             (int(y) + h * 0.54) / im.height,
@@ -208,6 +206,12 @@ def predict_photo(profile, path, model):
         ]
         for x, y, w, h in boxes
     ]
+
+
+def predict_photo(profile, path, model, regions=None):
+    im = read(path, 384)
+    result = predict(profile, observations(im)[0])
+    result["regions"] = face_regions(im, model) if regions is None else regions
     return result
 
 
